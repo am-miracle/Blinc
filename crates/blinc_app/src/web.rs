@@ -32,6 +32,7 @@
 //! see no extra configuration — enabling the `web` feature is all
 //! that's required.
 
+mod accessibility;
 mod paint;
 mod wheel;
 mod worker;
@@ -505,6 +506,8 @@ pub struct WebApp {
     /// clone is kept so the app can insert additional assets at
     /// runtime via `preload_asset` / `insert_asset`.
     asset_loader: std::sync::Arc<blinc_platform_web::WebAssetLoader>,
+    /// HTML controls mirroring the semantic tree; `None` for an `OffscreenCanvas`.
+    accessibility: Option<accessibility::DomLayer>,
 }
 
 impl WebApp {
@@ -744,6 +747,7 @@ impl WebApp {
         let render_state = blinc_layout::RenderState::new(Arc::clone(&ctx.animations));
 
         let css_anim_store = Arc::new(Mutex::new(blinc_layout::CssAnimationStore::new()));
+        let accessibility = canvas.html().and_then(accessibility::DomLayer::new);
 
         Ok(Self {
             canvas,
@@ -768,6 +772,7 @@ impl WebApp {
             last_frame_time_ms: 0,
             state_styles: Default::default(),
             asset_loader,
+            accessibility,
         })
     }
 
@@ -1515,6 +1520,9 @@ impl WebApp {
             let app_rc = Rc::clone(&app_rc);
             let closure = Closure::<dyn FnMut(_)>::new(move |evt: web_sys::KeyboardEvent| {
                 if let Ok(mut app) = app_rc.try_borrow_mut() {
+                    if app.yields_key(&evt) {
+                        return;
+                    }
                     // The DOM `keyCode` attribute returns the legacy
                     // virtual-key code (8 = Backspace, 13 = Enter,
                     // 27 = Escape, 65-90 = A-Z, …). This matches the
@@ -1591,6 +1599,9 @@ impl WebApp {
             let app_rc = Rc::clone(&app_rc);
             let closure = Closure::<dyn FnMut(_)>::new(move |evt: web_sys::KeyboardEvent| {
                 if let Ok(mut app) = app_rc.try_borrow_mut() {
+                    if app.yields_key(&evt) {
+                        return;
+                    }
                     let key_code = evt.key_code();
                     let shift = evt.shift_key();
                     let ctrl = evt.ctrl_key();
@@ -1635,6 +1646,9 @@ impl WebApp {
             let app_rc = Rc::clone(&app_rc);
             let closure = Closure::<dyn FnMut(_)>::new(move |evt: web_sys::ClipboardEvent| {
                 if let Ok(mut app) = app_rc.try_borrow_mut() {
+                    if app.yields_paste(&evt) {
+                        return;
+                    }
                     let Some(data) = evt.clipboard_data() else {
                         return;
                     };
@@ -1733,7 +1747,7 @@ impl WebApp {
             closure.forget();
         }
 
-        Ok(())
+        Self::install_accessibility_listeners(&app_rc)
     }
 
     // ===========================================================================
@@ -1819,6 +1833,7 @@ impl WebApp {
         // focused indefinitely — the user can never blur it
         // except by clicking another input.
         blinc_layout::widgets::blur_all_text_inputs();
+        app.semantics_changed();
 
         let tree = match app.current_tree.as_ref() {
             Some(t) => t,
@@ -1910,6 +1925,7 @@ impl WebApp {
         alt: bool,
         meta: bool,
     ) -> bool {
+        app.semantics_changed();
         if let Some(tree) = app.current_tree.as_mut()
             && tree.handle_navigation_key(&mut app.ctx.event_router, key_code, shift)
         {
@@ -2676,6 +2692,7 @@ impl WebApp {
             }
 
             self.needs_rebuild = false;
+            self.semantics_changed();
             if replaces_tree {
                 self.build_scope.finish(build_pass);
             } else {
@@ -2874,6 +2891,11 @@ impl WebApp {
         let _content_dirty = self.ctx.overlay_manager.take_dirty();
         let _animation_dirty = self.ctx.overlay_manager.take_animation_dirty();
         self.ctx.had_visible_overlays = self.ctx.overlay_manager.has_visible_overlays();
+
+        if let (Some(layer), Some(tree)) = (self.accessibility.as_mut(), self.current_tree.as_ref())
+        {
+            layer.sync(tree, now, !try_fast_paint);
+        }
 
         Ok(())
     }

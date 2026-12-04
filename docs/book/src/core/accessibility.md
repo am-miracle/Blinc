@@ -153,9 +153,15 @@ composite-widget semantics and screen-reader focus restoration across overlays
 still need platform validation and integration; this adapter is not a claim of
 complete library coverage.
 
-The browser canvas and Android runners still require platform adapters
-for the semantic snapshot. A role stored in a Blinc tree is not automatically
-an HTML ARIA element or an operating-system accessibility node.
+The browser runner mirrors the semantic snapshot as HTML controls placed over
+the canvas, using native elements where they exist. Focus and clicks on these
+controls reach the widgets, and Blinc draws the focus ring. Bound text inputs
+are real `<input>` elements. Tab from the last control leaves the canvas.
+`<canvas data-semantics="fallback">` places the controls inside the canvas
+instead. Worker runners have no semantic layer. Screen-reader testing on the
+web is still to do.
+
+The Android runner still requires a platform adapter for the semantic snapshot.
 
 ## Validation
 
